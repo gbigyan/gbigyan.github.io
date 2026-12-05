@@ -1,0 +1,8 @@
+{
+  "name": "portfolio-animations",
+  "private": true,
+  "type": "module",
+  "description": "Converts Mixamo FBX clips into web/scene/models/animations.glb for the avatar.",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "three": "0.187.0" }
+}
