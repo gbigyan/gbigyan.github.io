@@ -307,11 +307,11 @@ class Contact {
       'Have an app idea, a product that needs shipping, or a team looking '
       'for a Flutter developer? I would love to hear about it.';
 
-  // Placeholders: put your real address and profile links here.
-  static const email = 'you@example.com';
+  // Your address and profile links.
+  static const email = 'bghimire2025@gmail.com';
   static const links = [
     (label: 'GitHub', url: 'https://github.com/gbigyan'),
-    (label: 'LinkedIn', url: 'https://www.linkedin.com/'),
+    (label: 'LinkedIn', url: 'https://www.linkedin.com/in/bigyan-ghimire'),
   ];
 
   static const footer = 'Built with Flutter and three.js';
