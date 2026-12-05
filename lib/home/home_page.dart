@@ -201,15 +201,19 @@ class _HomePageState extends State<HomePage>
             child: Stack(
               children: [
                 if (layout.wide)
+                  // Center the blurb in the free space right of the chair
+                  // instead of hugging the seated avatar.
                   Positioned(
                     left: layout.sideTextLeft,
-                    width: math.min(
-                      480,
-                      layout.size.width - layout.sideTextLeft - 64,
-                    ),
+                    right: 64,
                     top: 0,
                     bottom: 0,
-                    child: Align(alignment: Alignment.centerLeft, child: about),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: about,
+                      ),
+                    ),
                   )
                 else
                   Positioned(

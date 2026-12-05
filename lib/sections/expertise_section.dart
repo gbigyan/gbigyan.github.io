@@ -24,20 +24,24 @@ class ExpertiseSection extends StatelessWidget {
             for (var i = 0; i < items.length; i += 2)
               Padding(
                 padding: const EdgeInsets.only(bottom: 20),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: Reveal(child: _Card(items[i]))),
-                    const SizedBox(width: 20),
-                    Expanded(
-                      child: i + 1 < items.length
-                          ? Reveal(
-                              delay: const Duration(milliseconds: 120),
-                              child: _Card(items[i + 1]),
-                            )
-                          : const SizedBox(),
-                    ),
-                  ],
+                // IntrinsicHeight + stretch: both cards in a row take the
+                // taller card's height.
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: Reveal(child: _Card(items[i]))),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        child: i + 1 < items.length
+                            ? Reveal(
+                                delay: const Duration(milliseconds: 120),
+                                child: _Card(items[i + 1]),
+                              )
+                            : const SizedBox(),
+                      ),
+                    ],
+                  ),
                 ),
               )
           else
