@@ -177,20 +177,108 @@ function eachVertex(model, fn) {
   });
 }
 
-/** Seat and backrest for the current seated pose. */
-function measureSeated(model) {
+/** Seat, and how far back the body reaches at backrest heights, for the current seated pose. */
+function measureSeated(model, seatY) {
   const hips = boneWorld(model, 'Hips');
   let seat = Infinity;
-  let back = Infinity;
   eachVertex(model, (x, y, z) => {
     // Underside of the pelvis: what rests on the seat.
     if (Math.abs(x - hips.x) < 0.1 && Math.abs(z - hips.z) < 0.1 && y < hips.y) seat = Math.min(seat, y);
   });
+  const base = seatY ?? seat;
+  // Lower back (where the backrest starts) and shoulder blades (its top).
+  let back = Infinity;
+  let shoulders = Infinity;
   eachVertex(model, (x, y, z) => {
-    // Lower and mid back: what leans on the backrest.
-    if (y > seat + 0.1 && y < seat + 0.55 && Math.abs(x - hips.x) < 0.2) back = Math.min(back, z);
+    if (Math.abs(x - hips.x) > 0.2) return;
+    if (y > base + 0.08 && y < base + 0.35) back = Math.min(back, z);
+    if (y >= base + 0.35 && y < base + 0.55) shoulders = Math.min(shoulders, z);
   });
-  return { hips, seat, back };
+  return { hips, seat, back, shoulders };
+}
+
+// ---------------------------------------------------------------------------
+// Posture
+// ---------------------------------------------------------------------------
+
+/** How far the head is in front of the ankles (m); negative leans back. */
+function headOverFeet(model) {
+  const feet = boneWorld(model, 'LeftFoot').add(boneWorld(model, 'RightFoot')).multiplyScalar(0.5);
+  return boneWorld(model, 'Head').z - feet.z;
+}
+
+function meanHeadOverFeet(model, clip, until = clip.duration) {
+  let sum = 0;
+  let n = 0;
+  for (let t = 0; t <= until; t += 1 / 15) {
+    const stop = pose(model, clip, t);
+    sum += headOverFeet(model);
+    n++;
+    stop();
+  }
+  return sum / n;
+}
+
+const SPINE = ['Spine', 'Spine1', 'Spine2'];
+
+/**
+ * Pitches the upper body forward by `angle` (radians), spread over the three
+ * spine bones, keeping the clip's own sway. With `fade` (seconds) the
+ * correction eases out over the start of the clip.
+ */
+function pitchSpine(model, clip, angle, fade = 0) {
+  const fps = 30;
+  const times = [];
+  for (let t = 0; t < clip.duration; t += 1 / fps) times.push(t);
+  times.push(clip.duration);
+  const values = Object.fromEntries(SPINE.map((b) => [b, []]));
+  const parentWorld = new THREE.Quaternion();
+  const correction = new THREE.Quaternion();
+  const local = new THREE.Quaternion();
+  for (const t of times) {
+    const stop = pose(model, clip, Math.min(t, clip.duration - 1e-4));
+    const k = fade ? 1 - THREE.MathUtils.smoothstep(t, 0, fade) : 1;
+    correction.setFromAxisAngle(new THREE.Vector3(1, 0, 0), (angle * k) / SPINE.length);
+    for (const name of SPINE) {
+      const bone = model.getObjectByName(name);
+      bone.parent.getWorldQuaternion(parentWorld);
+      // local' = parent⁻¹ · R · parent · local: R applied in model space.
+      local
+        .copy(parentWorld)
+        .invert()
+        .multiply(correction)
+        .multiply(parentWorld)
+        .multiply(bone.quaternion);
+      values[name].push(...local.toArray());
+    }
+    stop();
+  }
+  const tracks = clip.tracks.filter((t) => !SPINE.some((b) => t.name === `${b}.quaternion`));
+  for (const name of SPINE) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${name}.quaternion`, times, values[name]));
+  }
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks).optimize();
+}
+
+/**
+ * Mixamo's standing idles lean back, with the head 8 to 11 cm behind the
+ * ankles; on a camera-facing avatar that reads as tilting backwards. Returns
+ * the forward pitch that puts the head just in front of the ankles.
+ */
+function uprightAngle(model, clip, until) {
+  const target = 0.02;
+  const lever = (() => {
+    const stop = pose(model, clip, 0);
+    const d = boneWorld(model, 'Head').y - boneWorld(model, 'Spine').y;
+    stop();
+    return d;
+  })();
+  let angle = 0;
+  for (let i = 0; i < 3; i++) {
+    const corrected = angle ? pitchSpine(model, clip, angle) : clip;
+    angle += Math.atan((target - meanHeadOverFeet(model, corrected, until)) / lever);
+  }
+  return angle;
 }
 
 // ---------------------------------------------------------------------------
@@ -212,6 +300,21 @@ const clips = Object.fromEntries(
 );
 
 const walkRootMotion = makeInPlace(clips.walk);
+
+// Stand up straight. Sitting starts from the idle stance, so it gets the
+// idle's correction, eased out as the body lowers.
+const leanBefore = {};
+const leanAfter = {};
+const idleAngle = uprightAngle(avatar, clips.idle);
+for (const [name, angle, fade] of [
+  ['idle', idleAngle, 0],
+  ['wave', uprightAngle(avatar, clips.wave), 0],
+  ['sit', idleAngle, clips.sit.duration * 0.25],
+]) {
+  leanBefore[name] = meanHeadOverFeet(avatar, clips[name], name === 'sit' ? 0 : undefined);
+  clips[name] = pitchSpine(avatar, clips[name], angle, fade);
+  leanAfter[name] = meanHeadOverFeet(avatar, clips[name], name === 'sit' ? 0 : undefined);
+}
 
 // Typing is recorded around its own origin; move it to where sitting ends so
 // blending from sit to type doesn't slide the body.
@@ -244,13 +347,20 @@ stop = pose(avatar, clips.sit, clips.sit.duration - 1e-4);
 const sat = measureSeated(avatar);
 stop();
 
-// Hands over the clip: the keyboard goes under them.
+// Over the typing loop: hands (the keyboard goes under them), how far back
+// the body ever reaches (the backrest stays behind that), and whether the
+// pelvis ever dips into the seat.
 const hands = new THREE.Vector3();
 let samples = 0;
+let lowestSeat = sat.seat;
 for (let t = 0; t < clips.type.duration; t += 0.5) {
   stop = pose(avatar, clips.type, t);
   hands.add(boneWorld(avatar, 'LeftHandMiddle1')).add(boneWorld(avatar, 'RightHandMiddle1'));
   samples += 2;
+  const m = measureSeated(avatar, sat.seat);
+  sat.back = Math.min(sat.back, m.back);
+  sat.shoulders = Math.min(sat.shoulders, m.shoulders);
+  lowestSeat = Math.min(lowestSeat, m.seat);
   stop();
 }
 hands.divideScalar(samples);
@@ -270,11 +380,15 @@ console.log(`Wrote ${OUTPUT} (${(glb.byteLength / 1024).toFixed(0)} KB)`);
 console.log(`Clips: ${Object.values(clips).map((c) => `${c.name} ${c.duration.toFixed(2)}s`).join(', ')}`);
 console.log(`Avatar height ${height.toFixed(3)}, hips ${hipsRestY.toFixed(3)}, clip hips scale ${hipsScale.toFixed(5)}`);
 console.log(`Walk root motion ${walkRootMotion ? 'removed' : 'none (in place)'}`);
+for (const name of Object.keys(leanBefore)) {
+  console.log(`Head over ankles, ${name}: ${(leanBefore[name] * 100).toFixed(1)} cm → ${(leanAfter[name] * 100).toFixed(1)} cm`);
+}
+console.log(`Pelvis while typing dips ${((sat.seat - lowestSeat) * 100).toFixed(1)} cm below the seat`);
 console.log('\nPaste into AVATAR in web/scene/scene.js (fractions of standing height):\n');
 console.log(JSON.stringify({
   seatHeight: f(sat.seat),
-  seatBack: f(-sat.hips.z),
   backrest: f(-sat.back),
+  backrestTop: f(-sat.shoulders),
   deskHeight: +(f(hands.y) - 0.02).toFixed(3), // desk top just under the hands
 
   keyboardReach: f(hands.z),

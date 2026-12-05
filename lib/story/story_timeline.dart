@@ -11,6 +11,8 @@ import 'story_layout.dart';
 class StoryFrame {
   const StoryFrame({
     required this.avatarX,
+    required this.walkProgress,
+    required this.deskTurn,
     required this.walked,
     required this.walkAmount,
     required this.facing,
@@ -64,6 +66,8 @@ class StoryFrame {
 
     return StoryFrame(
       avatarX: avatarX,
+      walkProgress: _smooth(walkT),
+      deskTurn: _smooth(turnBack),
       walked: (avatarX - layout.heroX).abs() / layout.unit,
       walkAmount: math.min(1.0, math.min(walkT, 1 - walkT) * 10),
       facing: facing,
@@ -79,6 +83,13 @@ class StoryFrame {
 
   /// Avatar center, in screen pixels.
   final double avatarX;
+
+  /// 0 at the hero spot, 1 at the chair. The scene walks this along a path
+  /// that goes around the furniture.
+  final double walkProgress;
+
+  /// 0..1 turn from the end of the walk to facing the desk.
+  final double deskTurn;
 
   /// Distance walked so far, in avatar units; drives the walk cycle.
   final double walked;
